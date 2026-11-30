@@ -1,20 +1,59 @@
-<div align="center">
-<img width="1200" height="475" alt="GHBanner" src="https://github.com/user-attachments/assets/0aa67016-6eaf-458a-adb2-6e31a0763ed6" />
-</div>
+# AssetGuard · 固定资产报废采集工具（Vercel 独立版）
 
-# Run and deploy your AI Studio app
+年终对准备报废的固定资产做记录搜集的手机端网页工具：导入资产清单表格 → 手机扫一维条码定位记录 → 拍照回填 → 全部拍完后导出表格 / 完整包。
 
-This contains everything you need to run your app locally.
+这是**独立版**：纯静态网页应用，没有后端、没有数据库服务器。作为顶层页面部署在 Vercel（https）上时，iPhone Safari 可以正常弹出相机授权并实时扫码——这正是做独立版的原因（嵌在其他 App 里运行时，相机权限会被外层挡住）。
 
-View your app in AI Studio: https://ai.studio/apps/temp/1
+## 功能
 
-## Run Locally
+- **导入**：Excel / CSV，按表头名识别「资产条码 / 资产名称 / 序列号 / 图片」，其他列原样保留；自带导入模板下载
+- **列表**：搜索、全部 / 待拍 / 已拍筛选、拍照进度（如 1/3）、手动新增、编辑、删除、备注、删除整个批次
+- **扫码**：点大按钮「开启相机」后才请求相机（iOS 要求用户手势才弹授权框）；支持一维码 Code 128 / 39 / 93、EAN-13/8、UPC-A/E、ITF、Codabar 及二维码；横向取景框 + 红色对准线
+- **拍照识别兜底**：拍一张条码照片自动识别（多区域裁剪 × 多角度旋转尝试），免相机授权
+- **手动输入**：条码查找忽略大小写、空格、连字符差异
+- **拍照回填**：资产详情里拍照（调系统相机）或从相册选图，照片自动压缩后保存，并记录拍照时间
+- **导出**：.xlsx 表格（原始列 + 照片文件名 + 拍照状态 + 拍照时间）；或 ZIP 完整包（表格 + 全部照片）
 
-**Prerequisites:**  Node.js
+## 部署到 Vercel
 
+### 方式一：命令行（最快）
 
-1. Install dependencies:
-   `npm install`
-2. Set the `GEMINI_API_KEY` in [.env.local](.env.local) to your Gemini API key
-3. Run the app:
-   `npm run dev`
+```bash
+# 1. 解压项目压缩包，进入项目文件夹
+cd AssetGuard
+
+# 2. 安装依赖并部署（首次会让你登录 Vercel 账号）
+npm install
+npx vercel
+# 按提示一路回车即可；正式发布用：
+npx vercel --prod
+```
+
+部署完成后 Vercel 会给出一个 `https://你的项目名.vercel.app` 地址。
+
+### 方式二：Vercel 网页后台导入
+
+1. 把解压后的项目文件夹推送到一个 Git 仓库（GitHub / GitLab 等），或在后台选择本地导入（视账号功能而定）
+2. 打开 [vercel.com](https://vercel.com) → **Add New → Project** → 选择该仓库
+3. **Framework Preset 选择 `Vite`**（项目里的 `vercel.json` 已预置：构建命令 `npm run build`，输出目录 `dist`），其他保持默认
+4. 点 **Deploy**，等待构建完成，拿到 `https://….vercel.app` 地址
+
+> 本地先验证也可以：`npm install && npm run build && npm run preview`。
+
+## 在 iPhone 上使用
+
+1. 用 **Safari** 打开部署好的 `https://….vercel.app` 地址（必须是 https，相机权限的前提）
+2. 导入资产清单 → 进入「扫码定位」→ 点 **「开启相机」** → 弹出相机授权提示时点 **「允许」**
+3. 如果之前误点了拒绝：点地址栏左侧图标 → 网站设置 → 相机 → 允许，然后刷新页面；或去 iPhone「设置 → Safari → 相机」设为允许
+4. 扫码后在资产详情里拍照，全部拍完后导出表格或完整包
+
+## 数据保存在哪里（重要）
+
+- 所有数据（资产记录 + 照片）都保存在**这台手机这个浏览器**的 IndexedDB 里，没有云端备份
+- 因此：**同一批次请始终用同一台设备、同一个浏览器继续操作**；不要清理 Safari 的网站数据，不要用无痕模式
+- 采集完成后请及时导出 .xlsx / ZIP 完整包留档
+
+## 技术说明
+
+- Vite + TypeScript 纯静态单页应用，条码解码用 ZXing（@zxing/browser / @zxing/library），表格用 SheetJS（xlsx），ZIP 用 JSZip
+- 无任何后端接口，可部署到任何静态托管（Vercel / Netlify / GitHub Pages 等），但相机功能要求 https

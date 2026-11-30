@@ -184,14 +184,33 @@ async function saveAssetPhoto(a: Asset, file: File) {
   await loadAssets();
 }
 
-function findAssetByCode(code: string): Asset | null {
+/**
+ * 模糊查找：没有精确命中时，在 资产条码 / 序列号 / 资产名称 上找候选。
+ * - 输入 ≥4 字符且是条码/序列号的后缀（输尾号）优先
+ * - 其次是条码/序列号包含输入
+ * - 再次是名称包含输入
+ * 最多返回 10 条，供用户点选，而不是直接报「未找到」。
+ */
+export function lookupAsset(code: string, pool: Asset[] = assets): { exact: Asset | null; candidates: Asset[] } {
   const n = normalizeCode(code);
-  if (!n) return null;
-  return (
-    assets.find(a => normalizeCode(a.barcode) === n) ||
-    assets.find(a => normalizeCode(a.serial) === n) ||
-    null
-  );
+  const raw = code.trim().toLowerCase();
+  const exact = n
+    ? pool.find(a => normalizeCode(a.barcode) === n) || pool.find(a => normalizeCode(a.serial) === n) || null
+    : null;
+  if (exact) return { exact, candidates: [] };
+  if (!raw && !n) return { exact: null, candidates: [] };
+  const scored: Array<{ a: Asset; score: number }> = [];
+  for (const a of pool) {
+    const b = normalizeCode(a.barcode);
+    const s = normalizeCode(a.serial);
+    let score = -1;
+    if (n.length >= 4 && ((b && b.endsWith(n)) || (s && s.endsWith(n)))) score = 0;
+    else if (n && ((b && b.includes(n)) || (s && s.includes(n)))) score = 1;
+    else if ((raw.length >= 2 && a.name.toLowerCase().includes(raw)) || (n.length >= 2 && normalizeCode(a.name).includes(n))) score = 2;
+    if (score >= 0) scored.push({ a, score });
+  }
+  scored.sort((x, y) => x.score - y.score);
+  return { exact: null, candidates: scored.slice(0, 10).map(x => x.a) };
 }
 
 async function deleteCurrentBatch() {
@@ -442,13 +461,14 @@ function renderScan() {
       <div id="photoMsg"></div>
     </div>
     <div class="card">
-      <p style="font-size:15px;margin-bottom:8px"><b>手动输入条码</b></p>
+      <p style="font-size:15px;margin-bottom:8px"><b>手动输入条码</b>（支持模糊查找）</p>
       <div class="row">
-        <input type="text" id="manualCode" placeholder="输入资产条码或序列号" style="flex:2">
+        <input type="text" id="manualCode" placeholder="条码 / 序列号 / 名称，或条码尾号" style="flex:2">
         <button class="btn" id="manualGo">查找</button>
       </div>
       <div id="manualMsg"></div>
     </div>
+    <div id="lookupResult"></div>
     <button class="btn block secondary" id="backBtn">← 返回列表</button>
     <div id="modalRoot"></div>
   `;
@@ -511,24 +531,39 @@ function renderScan() {
 }
 
 function gotoCode(code: string, fromManual = false) {
-  const a = findAssetByCode(code);
-  if (a) {
+  const { exact, candidates } = lookupAsset(code);
+  if (exact) {
     view = 'list';
     render();
-    openDetail(a);
-  } else {
-    const target = view === 'scan' ? document.getElementById('manualMsg') : null;
-    const html = `<div class="error-box">没有找到条码「${esc(code)}」对应的资产${fromManual ? '' : '（识别结果）'}。请确认条码属于当前批次，或检查输入是否正确。</div>`;
-    if (target) target.innerHTML = html;
-    else alert(`没有找到条码「${code}」对应的资产。`);
-    if (view === 'scan') renderScanKeepMsg(html);
+    openDetail(exact);
+    return;
   }
-}
-function renderScanKeepMsg(html: string) {
-  const pm = document.getElementById('photoMsg');
-  if (pm && !pm.innerHTML) pm.innerHTML = html;
-  const mm = document.getElementById('manualMsg');
-  if (mm && !mm.innerHTML) mm.innerHTML = html;
+  if (view === 'scan') {
+    const box = document.getElementById('lookupResult');
+    if (!box) return;
+    if (candidates.length) {
+      // 有模糊候选：列出来让用户点选，绝不直接报「未找到」
+      box.innerHTML = `
+        <div class="ok-box">与「${esc(code)}」完全一致的记录没有找到，但有 ${candidates.length} 条可能相关的记录，点一条打开：</div>
+        ${candidates.map(a => `
+          <div class="card asset candidate" data-id="${a.id}">
+            ${photoUrls.get(a.id) ? `<img class="thumb" src="${photoUrls.get(a.id)}" alt="">` : `<div class="no-photo">暂无<br>照片</div>`}
+            <div style="flex:1;min-width:0">
+              <h3>${esc(a.name) || '（无名称）'} <span class="badge ${a.photographedAt ? 'done' : 'todo'}">${a.photographedAt ? '已拍照' : '待拍照'}</span></h3>
+              <div class="meta">条码：${esc(a.barcode) || '—'}<br>序列号：${esc(a.serial) || '—'}</div>
+            </div>
+          </div>`).join('')}`;
+      box.querySelectorAll('.candidate').forEach(el => el.addEventListener('click', () => {
+        const a = assets.find(x => x.id === (el as HTMLElement).dataset.id);
+        if (a) { view = 'list'; render(); openDetail(a); }
+      }));
+      box.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+    } else {
+      box.innerHTML = `<div class="error-box">没有找到与「${esc(code)}」相关的资产${fromManual ? '' : '（识别结果）'}。请确认它属于当前批次，或换条码尾号 / 名称关键词再试。</div>`;
+    }
+  } else {
+    alert(`没有找到与「${code}」相关的资产。`);
+  }
 }
 
 /* ---------------- 启动 ---------------- */
